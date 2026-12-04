@@ -1,7 +1,8 @@
 {
   "rewrites": [
-    { "source": "/assess", "destination": "https://c12-landing-assess.vercel.app/" },
-    { "source": "/assess/:path*", "destination": "https://c12-landing-assess.vercel.app/:path*" },
+    { "source": "/assess", "destination": "https://atticus-cma.tailfae6a9.ts.net:8443/assess/" },
+    { "source": "/assess/", "destination": "https://atticus-cma.tailfae6a9.ts.net:8443/assess/" },
+    { "source": "/assess/:path*", "destination": "https://atticus-cma.tailfae6a9.ts.net:8443/assess/:path*" },
     {
       "source": "/(.*)",
       "destination": "/index.html"
