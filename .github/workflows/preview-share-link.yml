@@ -1,0 +1,55 @@
+# Preview share link — when Vercel finishes a Preview build, mint a share link for that one
+# deployment (opens without a Vercel login, expires in 7 days) and post it on the pull request.
+# Atticus reads the link from the PR and sends it to whoever asked for the change.
+# Token: VERCEL_PREVIEW_TOKEN, a Vercel token scoped to the c12-indiana project only.
+# Without it the job posts nothing and Atticus falls back to screenshots.
+name: preview-share-link
+
+on:
+  deployment_status:
+
+permissions:
+  pull-requests: write
+  contents: read
+
+jobs:
+  share-link:
+    if: >-
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment.environment == 'Preview'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint share link and comment on the PR
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_PREVIEW_TOKEN }}
+          PREVIEW_URL: ${{ github.event.deployment_status.environment_url }}
+          SHA: ${{ github.event.deployment.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VERCEL_TOKEN}" ]; then
+            echo "::notice::VERCEL_PREVIEW_TOKEN is not set; no share link minted"; exit 0
+          fi
+          host="${PREVIEW_URL#https://}"; host="${host%/}"
+          dep=$(curl -fsS -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+                "https://api.vercel.com/v13/deployments/${host}" | jq -r '.id')
+          resp=$(curl -fsS -X PATCH -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+                 -H 'Content-Type: application/json' -d '{"ttl":604800}' \
+                 "https://api.vercel.com/aliases/${dep}/protection-bypass")
+          secret=$(printf '%s' "$resp" | jq -r '
+            [ .protectionBypass // {} | to_entries[]
+              | select(.value.scope == "shareable-link") | .key ] | last // empty')
+          if [ -z "$secret" ]; then
+            echo "::error::share link not found in Vercel's reply (keys: $(printf '%s' "$resp" | jq -c 'keys'))"; exit 1
+          fi
+          link="${PREVIEW_URL%/}/?_vercel_share=${secret}"
+          pr=$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq '.[0].number // empty')
+          if [ -z "$pr" ]; then echo "::notice::no PR for ${SHA}; link not posted"; exit 0; fi
+          expires=$(date -u -d '+7 days' +%Y-%m-%d)
+          gh pr comment "$pr" -R "$REPO" --body "preview-share-link: ${link}
+          sha: ${SHA}
+          deployment: ${dep}
+          expires: ${expires}
+
+          Opens without a Vercel login until ${expires}. Commits pushed after ${SHA:0:7} get a new link."
